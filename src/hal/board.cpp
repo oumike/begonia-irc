@@ -21,6 +21,8 @@ lv_color_t draw_pixels[SCREEN_W * BUF_LINES];
 lv_disp_draw_buf_t draw_buf;
 lv_disp_drv_t disp_drv;
 
+lv_indev_drv_t indev_drv;  // capacitive touch -> LVGL pointer
+
 void disp_flush(lv_disp_drv_t* drv, const lv_area_t* area, lv_color_t* color_p) {
     const uint32_t w = area->x2 - area->x1 + 1;
     const uint32_t h = area->y2 - area->y1 + 1;
@@ -31,6 +33,17 @@ void disp_flush(lv_disp_drv_t* drv, const lv_area_t* area, lv_color_t* color_p) 
     gfx.endWrite();
 
     lv_disp_flush_ready(drv);
+}
+
+void touch_read(lv_indev_drv_t*, lv_indev_data_t* data) {
+    int32_t x = 0, y = 0;
+    if (gfx.getTouch(&x, &y)) {
+        data->state   = LV_INDEV_STATE_PRESSED;
+        data->point.x = x;
+        data->point.y = y;
+    } else {
+        data->state = LV_INDEV_STATE_RELEASED;
+    }
 }
 
 }  // namespace
@@ -63,6 +76,12 @@ void begin() {
     disp_drv.flush_cb = disp_flush;
     disp_drv.draw_buf = &draw_buf;
     lv_disp_drv_register(&disp_drv);
+
+    // 5. Touch input device (tap + scroll).
+    lv_indev_drv_init(&indev_drv);
+    indev_drv.type    = LV_INDEV_TYPE_POINTER;
+    indev_drv.read_cb = touch_read;
+    lv_indev_drv_register(&indev_drv);
 }
 
 char keyboardRead() {

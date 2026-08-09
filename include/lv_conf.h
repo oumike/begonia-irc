@@ -24,10 +24,13 @@
 #define LV_TICK_CUSTOM_INCLUDE      "Arduino.h"
 #define LV_TICK_CUSTOM_SYS_TIME_EXPR (millis())
 
-/* Fonts: small-but-readable body (14), 12 for chrome, 16 for the header clock. */
+/* Fonts: 12 for chrome, 16 for the header clock. The chat body is user-
+ * selectable across 10/12/14/18 (Small/Medium/Large/X-Large). */
+#define LV_FONT_MONTSERRAT_10 1
 #define LV_FONT_MONTSERRAT_12 1
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_MONTSERRAT_16 1
+#define LV_FONT_MONTSERRAT_18 1
 #define LV_FONT_DEFAULT       &lv_font_montserrat_14
 
 /* Quieter build. */

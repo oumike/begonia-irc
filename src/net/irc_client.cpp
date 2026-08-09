@@ -1,6 +1,7 @@
 #include "irc_client.h"
 
 #include "config.h"
+#include "../settings.h"
 #include "../ui/ui.h"
 
 namespace {
@@ -9,6 +10,18 @@ namespace {
 String nickOf(const String& prefix) {
     int bang = prefix.indexOf('!');
     return bang > 0 ? prefix.substring(0, bang) : prefix;
+}
+
+// Render a message from another user: amber if it mentions us, otherwise the
+// user's stable color (when coloring is enabled), else the default text color.
+void showFromUser(const String& line, const String& from, bool mention) {
+    if (mention) {
+        ui::addLine(line.c_str(), LINE_HIGHLIGHT);
+    } else if (settings::colorsEnabled()) {
+        ui::addUserLine(line.c_str(), ui::nickColor(from.c_str()));
+    } else {
+        ui::addLine(line.c_str(), LINE_NORMAL);
+    }
 }
 
 }  // namespace
@@ -130,17 +143,14 @@ void IrcClient::handleLine(const String& line) {
         if (msg.startsWith("\x01" "ACTION ")) {
             msg = msg.substring(8);
             msg.replace("\x01", "");
-            ui::addLine((String("* ") + from + " " + msg).c_str(), LINE_NORMAL);
+            showFromUser((String("* ") + from + " " + msg), from, /*mention=*/false);
             return;
         }
 
-        LineStyle style = LINE_NORMAL;
-        if (_nick.length() && msg.indexOf(_nick) >= 0) {
-            style = LINE_HIGHLIGHT;  // mentioned
-        }
+        bool mention = _nick.length() && msg.indexOf(_nick) >= 0;
         const char* wrap = (cmd == "NOTICE") ? "-" : "<";
         const char* wrapEnd = (cmd == "NOTICE") ? "-" : ">";
-        ui::addLine((String(wrap) + from + wrapEnd + " " + msg).c_str(), style);
+        showFromUser(String(wrap) + from + wrapEnd + " " + msg, from, mention);
         return;
     }
 
@@ -164,6 +174,7 @@ void IrcClient::handleLine(const String& line) {
     if (cmd == "001") {  // RPL_WELCOME
         _registered = true;
         ui::addLine("Registered with server.", LINE_SYSTEM);
+        if (_onRegistered) _onRegistered();
     }
 
     // Numeric replies and anything else: show the human-readable trailing text.

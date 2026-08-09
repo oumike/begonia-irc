@@ -11,6 +11,9 @@
 #define BOARD_SPI_MOSI  41
 #define BOARD_SPI_MISO  38
 
+#define BOARD_SD_CS     39   // microSD chip-select on the shared SPI bus
+#define BOARD_RADIO_CS   9   // SX1262 CS — held HIGH so it stays off the bus
+
 // ST7789 320x240 display
 #define BOARD_TFT_CS    12
 #define BOARD_TFT_DC    11
@@ -19,3 +22,7 @@
 
 // I2C keyboard (ESP32-C3 running its own firmware)
 #define BOARD_KB_ADDR   0x55
+
+// GT911 capacitive touch (shares the I2C bus above; default addr after power-on)
+#define BOARD_TOUCH_INT  16
+#define BOARD_TOUCH_ADDR 0x5D

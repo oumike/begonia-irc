@@ -10,6 +10,7 @@ class LGFX : public lgfx::LGFX_Device {
     lgfx::Panel_ST7789 _panel;
     lgfx::Bus_SPI      _bus;
     lgfx::Light_PWM    _light;
+    lgfx::Touch_GT911  _touch;
 
 public:
     LGFX() {
@@ -58,6 +59,27 @@ public:
             cfg.pwm_channel = 7;
             _light.config(cfg);
             _panel.setLight(&_light);
+        }
+        {   // GT911 capacitive touch on the shared I2C bus (port 0, same pins as
+            // the keyboard). Coordinates are mapped through the panel rotation.
+            // NOTE: if touch axes come out swapped/inverted on hardware, adjust
+            // offset_rotation (0..7) or swap the x/y ranges below.
+            auto cfg = _touch.config();
+            cfg.x_min           = 0;
+            cfg.x_max           = 319;
+            cfg.y_min           = 0;
+            cfg.y_max           = 239;
+            cfg.pin_int         = BOARD_TOUCH_INT;
+            cfg.pin_rst         = -1;
+            cfg.bus_shared      = false;   // I2C bus, not the display's SPI bus
+            cfg.offset_rotation = 0;
+            cfg.i2c_port        = 0;
+            cfg.i2c_addr        = BOARD_TOUCH_ADDR;
+            cfg.pin_sda         = BOARD_I2C_SDA;
+            cfg.pin_scl         = BOARD_I2C_SCL;
+            cfg.freq            = 400000;
+            _touch.config(cfg);
+            _panel.setTouch(&_touch);
         }
         setPanel(&_panel);
     }
