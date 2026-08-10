@@ -7,8 +7,11 @@ An LVGL-based IRC client firmware for the [LilyGo T-Deck](https://www.lilygo.cc/
 The screen is a header bar, a scrolling chat log, and a footer bar:
 
 - **Header** — network/status (left), an NTP-synced clock (center), your nick (right).
-- **Chat** — scrolling message log, dark-navy theme.
-- **Footer** — connected server + current channel (left), input hint (right).
+- **Tabs** — a bar of channel tabs directly under the header. The **status** tab
+  (`*`) holds server/system messages; each joined channel gets its own tab. A tab
+  turns amber when it has unread messages.
+- **Chat** — the active tab's message log, dark-navy theme.
+- **Footer** — connected server + active channel (left), input hint (right).
 
 Press **Enter** to open the compose prompt, type a message or `/command`, and press
 **Enter** again to send (**Esc** cancels, **Backspace** edits).
@@ -17,11 +20,14 @@ Press **Enter** to open the compose prompt, type a message or `/command`, and pr
 
 From the main screen:
 
-- **c** — open the server picker (pick a network from the built-in catalog and connect).
-- **j** / **k** — scroll the chat log up / down.
+- **c** — open the server picker (pick a network and connect).
+- **u** — list the users in the active channel.
+- **j** / **k** — scroll the active log up / down.
 - **Enter** — open the compose prompt.
 
-In any list (e.g. the server picker): **j** = up, **k** = down, **Enter** = select,
+Switch channel tabs by **tapping** them on the touchscreen.
+
+In any list (server picker, user list): **j** = up, **k** = down, **Enter** = select,
 **Backspace** = close / back out (**Esc** also works). The T-Deck's touchscreen also
 works — **tap** an item to select it, **drag** to scroll.
 
@@ -62,10 +68,11 @@ pio device monitor     # serial log @ 115200
 ### Persistence
 
 The nick, last-connected server, and last channel are saved to NVS flash. On
-boot the client restores the nick, reconnects to that server, and rejoins the
-channel automatically — so a reboot resumes the previous session. (`/part`
-clears the saved channel; changing nick or connecting elsewhere updates the
-saved values.)
+boot, if a server is flagged **Connect at startup** in the web config, the client
+connects to it (with that server's nick and channels). Otherwise it resumes the
+previous session — restores the nick, reconnects to the last server, and rejoins
+the last channel. (`/part` clears the saved channel; changing nick or connecting
+elsewhere updates the saved values.)
 
 ### Web configuration
 
@@ -73,17 +80,26 @@ Once online, the device runs a small web UI (open on the local network) at
 `http://<device-ip>/` — the IP is printed to the chat log and serial at boot.
 From there you can:
 
-- **Settings** — nick, timezone (POSIX TZ), chat **font size** (Small / Medium /
-  Large / X-Large), and a **Color nicknames** toggle.
-- **Servers** — add / delete IRC servers (name, host, port, optional per-server
-  nick, and a list of **channels** to auto-join on connect). This list is the
-  same one the on-device **c** picker uses, and it's persisted in NVS. Buttons
-  let you connect/disconnect remotely.
+- **Settings** — nick, timezone (dropdown), chat **font size** (Small / Medium /
+  Large / X-Large), a **Theme** picker (Begonia Default Dark / Default Light /
+  Black — the device restarts automatically to apply it), and a **Color
+  nicknames** toggle.
+- **Servers** — add / edit / delete IRC servers (name, host, port, optional
+  per-server nick, a list of **channels** to auto-join, and a **Connect at
+  startup** radio — one server can be flagged to auto-connect on boot). Every
+  field is editable inline; a per-server nick defaults to the global nick when
+  left blank; channels are managed in a popup dialog. This list is the same one
+  the on-device **c** picker uses, and it's persisted in NVS. Buttons let you
+  connect/disconnect remotely.
+- A single **Save** button at the bottom commits all settings and server edits at
+  once (edits are held in the page until you press it).
 - **Stats** — connection state, server/channel/nick, IP, WiFi RSSI, uptime, free
   heap, SD-card status (auto-refreshing).
 - **Import / Export** — save the whole config (settings + server list) to
-  `/begonia-config.json` on the microSD card, or load it back. Handy for backups
-  and copying a setup between devices.
+  `/begonia/begonia-conf.json` on the microSD card, or load it back. Handy for backups
+  and copying a setup between devices. On a **fresh install** (or after an NVS
+  erase), if that file already exists on the card, the device shows a Yes/No
+  prompt on boot offering to import it.
 
 Each nick in chat is rendered in a stable, "random" color (hashed from the nick)
 so the same person keeps the same color; a mention of your own nick still shows
@@ -102,5 +118,6 @@ loop, so the UI stays single-threaded.
 - [x] Real clock via NTP (timezone hardcoded to US Eastern; config TODO)
 - [x] Persist nick / last server / last channel across reboots (NVS)
 - [x] Web config (settings, editable server list, live stats) over STA WiFi
-- [x] Config import/export to microSD (`/begonia-config.json`)
-- [ ] Multiple buffers / channel switching, trackball navigation
+- [x] Config import/export to microSD (`/begonia/begonia-conf.json`)
+- [x] Multiple channels as tabs (tap to switch), per-channel user list (`u`)
+- [ ] Trackball navigation, TLS, SASL

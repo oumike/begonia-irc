@@ -7,7 +7,7 @@
 
 namespace storage {
 
-const char* CONFIG_PATH = "/begonia-config.json";
+const char* CONFIG_PATH = "/begonia/begonia-conf.json";
 
 namespace {
 bool g_ok = false;
@@ -26,8 +26,20 @@ bool begin() {
 
 bool available() { return g_ok; }
 
+bool exists(const char* path) {
+    return g_ok && SD.exists(path);
+}
+
 bool writeText(const char* path, const String& data) {
     if (!g_ok) return false;
+    // Create the parent directory (e.g. /begonia) if it doesn't exist —
+    // SD.open(FILE_WRITE) won't create missing directories itself.
+    String p(path);
+    int slash = p.lastIndexOf('/');
+    if (slash > 0) {
+        String dir = p.substring(0, slash);
+        if (!SD.exists(dir)) SD.mkdir(dir);
+    }
     File f = SD.open(path, FILE_WRITE);
     if (!f) return false;
     f.print(data);

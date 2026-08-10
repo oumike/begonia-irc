@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <lvgl.h>
 #include <time.h>
+#include <vector>
 
 #include "theme.h"
 
@@ -13,7 +14,20 @@ lv_obj_t* clockLabel  = nullptr;
 lv_obj_t* leftLabel   = nullptr;
 lv_obj_t* rightLabel  = nullptr;
 
-lv_obj_t* chat        = nullptr;
+// --- Channel tabs / buffers ---
+// Each buffer is a channel (or the "status" buffer at index 0) with its own
+// scrollable message column and a tab in the bar. Only the active buffer's
+// column is visible.
+struct Buffer {
+    String    name;    // "status" or "#channel"
+    lv_obj_t* cont;    // scrollable message column
+    lv_obj_t* tab;     // tab label in the bar
+    bool      unread;
+};
+std::vector<Buffer> buffers;
+int       activeIdx = 0;
+lv_obj_t* tabbar    = nullptr;
+bool      blinkOn   = false;  // toggled by a timer to blink unread tabs
 
 lv_obj_t* footer      = nullptr;
 lv_obj_t* footerLeft  = nullptr;
@@ -65,23 +79,128 @@ lv_color_t colorFor(LineStyle style) {
     }
 }
 
-// Shared line-append: creates a wrapped chat label in the given color.
-void appendLine(const char* text, lv_color_t color) {
-    if (!chat) return;
+// --- Buffer / tab internals ---
 
-    lv_obj_t* l = lv_label_create(chat);
+void setActive(int idx);
+void renderTabs();
+
+bool isChannelName(const String& n) {
+    return n.length() && (n[0] == '#' || n[0] == '&');
+}
+
+int findBuffer(const char* name) {
+    for (size_t i = 0; i < buffers.size(); i++) {
+        if (buffers[i].name == name) return (int)i;
+    }
+    return -1;
+}
+
+// The scrollable message column for one buffer, sized to the chat area.
+lv_obj_t* makeChatContainer() {
+    lv_obj_t* c = lv_obj_create(lv_scr_act());
+    lv_obj_set_pos(c, 0, UI_HEADER_H + UI_TABBAR_H);
+    lv_obj_set_size(c, UI_SCREEN_W,
+                    UI_SCREEN_H - UI_HEADER_H - UI_TABBAR_H - UI_FOOTER_H);
+    lv_obj_set_style_radius(c, 0, 0);
+    lv_obj_set_style_border_width(c, 0, 0);
+    lv_obj_set_style_bg_color(c, COL_BG, 0);
+    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(c, 4, 0);
+    lv_obj_set_style_pad_row(c, 2, 0);
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(c, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
+                          LV_FLEX_ALIGN_START);
+    lv_obj_set_scrollbar_mode(c, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);  // shown when activated
+    return c;
+}
+
+void tabClicked(lv_event_t* e) {
+    lv_obj_t* tab = lv_event_get_target(e);
+    for (size_t i = 0; i < buffers.size(); i++) {
+        if (buffers[i].tab == tab) { setActive((int)i); return; }
+    }
+}
+
+lv_obj_t* makeTab() {
+    lv_obj_t* t = lv_label_create(tabbar);
+    lv_obj_set_style_text_font(t, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_pad_hor(t, 4, 0);
+    lv_obj_set_style_pad_ver(t, 1, 0);
+    lv_obj_set_style_radius(t, 3, 0);
+    lv_obj_set_style_bg_color(t, COL_ACCENT, 0);
+    lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(t, tabClicked, LV_EVENT_CLICKED, NULL);
+    return t;
+}
+
+int makeBuffer(const char* name) {
+    Buffer b;
+    b.name   = name;
+    b.cont   = makeChatContainer();
+    b.tab    = makeTab();
+    b.unread = false;
+    buffers.push_back(b);
+    return (int)buffers.size() - 1;
+}
+
+void renderTabs() {
+    for (size_t i = 0; i < buffers.size(); i++) {
+        Buffer& b = buffers[i];
+        String disp = (b.name == "status") ? "*" : b.name;
+        lv_label_set_text(b.tab, (String((int)i + 1) + " " + disp).c_str());
+        bool active = ((int)i == activeIdx);
+        lv_obj_set_style_bg_opa(b.tab, active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        // Unread tabs blink between amber and muted; active/read tabs are steady.
+        lv_color_t txt = active ? COL_BG
+                       : (b.unread ? (blinkOn ? COL_HILITE : COL_MUTED) : COL_MUTED);
+        lv_obj_set_style_text_color(b.tab, txt, 0);
+    }
+}
+
+// Toggle the blink phase and repaint the tabs while any are unread.
+void blinkTimerCb(lv_timer_t*) {
+    bool any = false;
+    for (auto& b : buffers) if (b.unread) { any = true; break; }
+    if (!any) return;
+    blinkOn = !blinkOn;
+    renderTabs();
+}
+
+void setActive(int idx) {
+    if (idx < 0 || idx >= (int)buffers.size()) return;
+    activeIdx = idx;
+    for (size_t i = 0; i < buffers.size(); i++) {
+        if ((int)i == idx) lv_obj_clear_flag(buffers[i].cont, LV_OBJ_FLAG_HIDDEN);
+        else               lv_obj_add_flag(buffers[i].cont, LV_OBJ_FLAG_HIDDEN);
+    }
+    buffers[idx].unread = false;
+    renderTabs();
+}
+
+// Append a wrapped line to buffer `idx` in the given color.
+void appendTo(int idx, const char* text, lv_color_t color) {
+    if (idx < 0 || idx >= (int)buffers.size()) return;
+    lv_obj_t* cont = buffers[idx].cont;
+
+    lv_obj_t* l = lv_label_create(cont);
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(l, lv_pct(100));
     lv_obj_set_style_text_font(l, chatFont, 0);
     lv_obj_set_style_text_color(l, color, 0);
     lv_label_set_text(l, text);
 
-    // Bound memory: drop the oldest line once we exceed the cap.
-    if (lv_obj_get_child_cnt(chat) > MAX_LINES) {
-        lv_obj_del(lv_obj_get_child(chat, 0));
+    if (lv_obj_get_child_cnt(cont) > MAX_LINES) {
+        lv_obj_del(lv_obj_get_child(cont, 0));
     }
 
-    lv_obj_scroll_to_view(l, LV_ANIM_OFF);
+    if (idx == activeIdx) {
+        lv_obj_scroll_to_view(l, LV_ANIM_OFF);
+    } else if (!buffers[idx].unread) {
+        buffers[idx].unread = true;
+        blinkOn = true;  // light up immediately, then the timer blinks it
+        renderTabs();
+    }
 }
 
 // A borderless, square, padding-free bar helper.
@@ -192,20 +311,21 @@ void begin() {
 
     lv_timer_create(clockTimerCb, 1000, nullptr);
 
-    // --- Chat log (scrollable flex column) ---
-    chat = lv_obj_create(scr);
-    lv_obj_set_pos(chat, 0, UI_HEADER_H);
-    lv_obj_set_size(chat, UI_SCREEN_W, UI_SCREEN_H - UI_HEADER_H - UI_FOOTER_H);
-    lv_obj_set_style_radius(chat, 0, 0);
-    lv_obj_set_style_border_width(chat, 0, 0);
-    lv_obj_set_style_bg_color(chat, COL_BG, 0);
-    lv_obj_set_style_bg_opa(chat, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(chat, 4, 0);
-    lv_obj_set_style_pad_row(chat, 2, 0);
-    lv_obj_set_flex_flow(chat, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(chat, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
-                          LV_FLEX_ALIGN_START);
-    lv_obj_set_scrollbar_mode(chat, LV_SCROLLBAR_MODE_AUTO);
+    // --- Tab bar (channels), directly under the header ---
+    tabbar = lv_obj_create(scr);
+    lv_obj_set_pos(tabbar, 0, UI_HEADER_H);
+    lv_obj_set_size(tabbar, UI_SCREEN_W, UI_TABBAR_H);
+    lv_obj_set_style_radius(tabbar, 0, 0);
+    lv_obj_set_style_bg_color(tabbar, COL_BAR, 0);
+    lv_obj_set_style_bg_opa(tabbar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(tabbar, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_color(tabbar, COL_BAR_LINE, 0);
+    lv_obj_set_style_border_width(tabbar, 1, 0);
+    lv_obj_set_style_pad_all(tabbar, 1, 0);
+    lv_obj_set_style_pad_column(tabbar, 3, 0);
+    lv_obj_set_flex_flow(tabbar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_scroll_dir(tabbar, LV_DIR_HOR);
+    lv_obj_set_scrollbar_mode(tabbar, LV_SCROLLBAR_MODE_OFF);
 
     // --- Footer bar ---
     footer = makeBar(UI_SCREEN_H - UI_FOOTER_H, UI_FOOTER_H);
@@ -241,14 +361,58 @@ void begin() {
     lv_obj_set_style_pad_all(promptInput, 1, 0);
     lv_obj_set_style_text_font(promptInput, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(promptInput, COL_TEXT, 0);
+
+    // Status buffer (index 0) — server/system messages live here.
+    makeBuffer("status");
+    setActive(0);
+
+    lv_timer_create(blinkTimerCb, 450, nullptr);  // blink unread channel tabs
 }
 
 void addLine(const char* text, LineStyle style) {
-    appendLine(text, colorFor(style));
+    appendTo(activeIdx, text, colorFor(style));
 }
 
 void addUserLine(const char* text, uint32_t rgb) {
-    appendLine(text, lv_color_hex(rgb));
+    appendTo(activeIdx, text, lv_color_hex(rgb));
+}
+
+void addStatus(const char* text, LineStyle style) {
+    appendTo(0, text, colorFor(style));
+}
+
+void addLineTo(const char* buffer, const char* text, LineStyle style) {
+    int idx = findBuffer(buffer);
+    appendTo(idx < 0 ? 0 : idx, text, colorFor(style));
+}
+
+void addUserLineTo(const char* buffer, const char* text, uint32_t rgb) {
+    int idx = findBuffer(buffer);
+    appendTo(idx < 0 ? 0 : idx, text, lv_color_hex(rgb));
+}
+
+void openBuffer(const char* name) {
+    int idx = findBuffer(name);
+    if (idx < 0) idx = makeBuffer(name);
+    setActive(idx);
+}
+
+void closeBuffer(const char* name) {
+    int idx = findBuffer(name);
+    if (idx <= 0) return;  // 0 = status, can't close; <0 = not found
+    lv_obj_del(buffers[idx].cont);
+    lv_obj_del(buffers[idx].tab);
+    buffers.erase(buffers.begin() + idx);
+    if (activeIdx >= idx) activeIdx--;
+    setActive(activeIdx < 0 ? 0 : activeIdx);
+}
+
+void selectBuffer(int index) { setActive(index); }
+
+const char* activeChannel() {
+    if (buffers.empty()) return "";
+    const String& n = buffers[activeIdx].name;
+    return isChannelName(n) ? n.c_str() : "";
 }
 
 uint32_t nickColor(const char* nick) {
@@ -259,10 +423,11 @@ uint32_t nickColor(const char* nick) {
 
 void setChatFontLevel(int level) {
     chatFont = fontForLevel(level);
-    if (!chat) return;
-    uint32_t n = lv_obj_get_child_cnt(chat);
-    for (uint32_t i = 0; i < n; i++) {
-        lv_obj_set_style_text_font(lv_obj_get_child(chat, i), chatFont, 0);
+    for (auto& b : buffers) {
+        uint32_t n = lv_obj_get_child_cnt(b.cont);
+        for (uint32_t i = 0; i < n; i++) {
+            lv_obj_set_style_text_font(lv_obj_get_child(b.cont, i), chatFont, 0);
+        }
     }
 }
 
@@ -290,7 +455,7 @@ void setFooter(const char* channel, const char* hint) {
 }
 
 void chatScroll(int dy) {
-    if (chat) lv_obj_scroll_by(chat, 0, dy, LV_ANIM_ON);
+    if (!buffers.empty()) lv_obj_scroll_by(buffers[activeIdx].cont, 0, dy, LV_ANIM_ON);
 }
 
 bool promptActive() {

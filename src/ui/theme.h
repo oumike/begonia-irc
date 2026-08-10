@@ -2,22 +2,44 @@
 
 #include <lvgl.h>
 
-// begonia-irc palette: a dark-navy base with soft, low-glare accents
-// (One Dark-ish) chosen to be easy on the eyes for long sessions.
+// begonia-irc palette. The colors are runtime-selectable (see the themes below),
+// so the COL_* names resolve to the active palette's fields. Per-nick chat colors
+// are separate (see ui.cpp) and are not part of the theme.
 
-#define COL_BG        lv_color_hex(0x0D1B2A)  // main chat background (dark blue)
-#define COL_BAR       lv_color_hex(0x132F4C)  // header / footer bars
-#define COL_BAR_LINE  lv_color_hex(0x1E3A5F)  // hairline between bar and chat
+struct BegoniaPalette {
+    lv_color_t bg;        // main chat background
+    lv_color_t bar;       // header / footer / tab bars
+    lv_color_t barLine;   // hairline between a bar and the chat
+    lv_color_t text;      // primary text
+    lv_color_t muted;     // secondary / chrome text
+    lv_color_t accent;    // accent (clock, prompt, active tab)
+    lv_color_t self;      // your own messages
+    lv_color_t error;     // errors
+    lv_color_t hilite;    // highlights / mentions / unread tabs
+};
 
-#define COL_TEXT      lv_color_hex(0xC8D6E5)  // primary text (soft off-white)
-#define COL_MUTED     lv_color_hex(0x7A8BA0)  // secondary / chrome text
-#define COL_ACCENT    lv_color_hex(0x4EA1D3)  // cyan-blue accent (clock, prompt)
-#define COL_SELF      lv_color_hex(0x8FBF7F)  // your own messages (soft green)
-#define COL_ERROR     lv_color_hex(0xE0777D)  // errors (soft red)
-#define COL_HILITE    lv_color_hex(0xE5B567)  // highlights / mentions (soft amber)
+extern BegoniaPalette gPalette;
+
+#define COL_BG        (gPalette.bg)
+#define COL_BAR       (gPalette.bar)
+#define COL_BAR_LINE  (gPalette.barLine)
+#define COL_TEXT      (gPalette.text)
+#define COL_MUTED     (gPalette.muted)
+#define COL_ACCENT    (gPalette.accent)
+#define COL_SELF      (gPalette.self)
+#define COL_ERROR     (gPalette.error)
+#define COL_HILITE    (gPalette.hilite)
+
+namespace theme {
+enum Id { DARK = 0, LIGHT = 1, BLACK = 2 };
+// Load the palette for a theme id. Call before ui::begin() (and to change theme,
+// on the next boot). Unknown ids fall back to DARK.
+void apply(int id);
+}  // namespace theme
 
 // Layout geometry (landscape 320x240).
 #define UI_SCREEN_W   320
 #define UI_SCREEN_H   240
 #define UI_HEADER_H   24
+#define UI_TABBAR_H   20   // channel tabs, directly under the header
 #define UI_FOOTER_H   24

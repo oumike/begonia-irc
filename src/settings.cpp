@@ -10,6 +10,7 @@ namespace {
 
 Preferences prefs;
 constexpr const char* NS = "begonia";  // NVS namespace
+bool g_firstRun = false;
 
 // Populate the server list from the compile-time catalog (plaintext ports).
 void seedServersFromCatalog() {
@@ -34,10 +35,16 @@ namespace settings {
 
 void begin() {
     prefs.begin(NS, false);  // read/write
+    if (!prefs.getBool("init", false)) {  // fresh NVS (initial/erase install)
+        g_firstRun = true;
+        prefs.putBool("init", true);
+    }
     if (prefs.getString("servers", "").length() == 0) {
         seedServersFromCatalog();
     }
 }
+
+bool firstRun() { return g_firstRun; }
 
 String nick()                    { return prefs.getString("nick", DEFAULT_NICK); }
 void   setNick(const String& n)  { prefs.putString("nick", n); }
@@ -60,6 +67,9 @@ void setFontSize(int level) { prefs.putInt("font", level); }
 
 bool colorsEnabled()          { return prefs.getBool("colors", true); }
 void setColorsEnabled(bool on) { prefs.putBool("colors", on); }
+
+int  theme()          { return prefs.getInt("theme", 0); }   // default Dark
+void setTheme(int id) { prefs.putInt("theme", id); }
 
 // --- server list ---
 
@@ -91,6 +101,16 @@ bool serverAt(int index, String& name, String& host, uint16_t& port,
 String serversJson()                       { return prefs.getString("servers", "[]"); }
 void   setServersJson(const String& json)  { prefs.putString("servers", json); }
 
+int autostartServerIndex() {
+    JsonDocument doc;
+    if (deserializeJson(doc, prefs.getString("servers", "[]"))) return -1;
+    JsonArray arr = doc.as<JsonArray>();
+    for (int i = 0; i < (int)arr.size(); i++) {
+        if (arr[i]["autostart"] | false) return i;
+    }
+    return -1;
+}
+
 // --- whole-config round-trip ---
 
 String exportJson() {
@@ -99,6 +119,7 @@ String exportJson() {
     doc["timezone"] = timezone();
     doc["fontSize"] = fontSize();
     doc["colors"]   = colorsEnabled();
+    doc["theme"]    = theme();
 
     JsonDocument sdoc;
     if (!deserializeJson(sdoc, serversJson())) {
@@ -117,6 +138,7 @@ bool importJson(const String& json) {
     if (!doc["timezone"].isNull()) setTimezone(doc["timezone"].as<String>());
     if (!doc["fontSize"].isNull()) setFontSize(doc["fontSize"].as<int>());
     if (!doc["colors"].isNull())   setColorsEnabled(doc["colors"].as<bool>());
+    if (!doc["theme"].isNull())    setTheme(doc["theme"].as<int>());
     if (doc["servers"].is<JsonArray>()) {
         String s;
         serializeJson(doc["servers"], s);

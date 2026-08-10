@@ -15,9 +15,16 @@
 #define LV_COLOR_DEPTH   16
 #define LV_COLOR_16_SWAP 0
 
-/* LVGL heap. 64KB is comfortable for a text-heavy UI. */
-#define LV_MEM_CUSTOM 0
-#define LV_MEM_SIZE   (64U * 1024U)
+/* Route LVGL's heap to PSRAM (the T-Deck has 8MB) so multiple channel buffers
+ * have plenty of room. If PSRAM ever misbehaves, revert to the internal heap:
+ *   #define LV_MEM_CUSTOM 0
+ *   #define LV_MEM_SIZE   (64U * 1024U)
+ */
+#define LV_MEM_CUSTOM         1
+#define LV_MEM_CUSTOM_INCLUDE "esp32-hal-psram.h"
+#define LV_MEM_CUSTOM_ALLOC   ps_malloc
+#define LV_MEM_CUSTOM_REALLOC ps_realloc
+#define LV_MEM_CUSTOM_FREE    free
 
 /* Drive LVGL's tick straight from Arduino millis() — no extra timer needed. */
 #define LV_TICK_CUSTOM              1

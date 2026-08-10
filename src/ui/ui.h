@@ -18,11 +18,29 @@ namespace ui {
 // Builds the screen. Call after board::begin().
 void begin();
 
-// Appends a line to the chat log and scrolls to it.
+// Appends a line to the ACTIVE buffer and scrolls to it.
 void addLine(const char* text, LineStyle style = LINE_NORMAL);
 
 // Appends a chat line in an explicit color (0xRRGGBB) — used for per-nick colors.
 void addUserLine(const char* text, uint32_t rgb);
+
+// Appends to the status buffer (server/system messages, PMs).
+void addStatus(const char* text, LineStyle style = LINE_NORMAL);
+
+// Append to a named buffer (a channel). Falls back to the status buffer if no
+// such buffer exists. Marks the tab unread if it isn't the active one.
+void addLineTo(const char* buffer, const char* text, LineStyle style = LINE_NORMAL);
+void addUserLineTo(const char* buffer, const char* text, uint32_t rgb);
+
+// --- Channel tabs / buffers ---
+// Create a buffer+tab for `name` (or just activate it if it already exists).
+void openBuffer(const char* name);
+// Remove a buffer+tab and activate a neighbor. The status buffer can't close.
+void closeBuffer(const char* name);
+// Activate tab `index` (0-based) if it exists.
+void selectBuffer(int index);
+// Active buffer's name if it's a channel (# or &), else "" (e.g. the status buffer).
+const char* activeChannel();
 
 // A stable, "random" color (0xRRGGBB) derived from a nick, for coloring chat.
 uint32_t nickColor(const char* nick);

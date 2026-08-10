@@ -8,7 +8,7 @@
 
 namespace storage {
 
-extern const char* CONFIG_PATH;  // "/begonia-config.json"
+extern const char* CONFIG_PATH;  // "/begonia/begonia-conf.json"
 
 // Mount the card. Returns true if a card is present. Call once from setup().
 bool begin();
@@ -16,6 +16,7 @@ bool begin();
 // Whether a card was mounted (cached; safe to call from any task).
 bool available();
 
+bool exists(const char* path);
 bool writeText(const char* path, const String& data);
 bool readText(const char* path, String& out);
 

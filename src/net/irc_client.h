@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <WiFiClient.h>
+#include <vector>
 
 // Minimal plaintext IRC connection (port 6667). TLS (6697) is a planned
 // follow-up — see connect().
@@ -31,13 +32,32 @@ public:
     void action(const char* target, const char* text);
     void sendRaw(const String& line);
 
+    // Current members of a channel (for the 'u' user list); nullptr if unknown.
+    const std::vector<String>* members(const String& channel) const;
+
 private:
+    struct ChanState {
+        String              name;
+        std::vector<String> members;
+        bool                loading;  // mid NAMES burst (353s before 366)
+    };
+
     WiFiClient _client;
     String     _nick     = "";
     String     _rxbuf    = "";
     bool        _registered = false;
     void      (*_onRegistered)() = nullptr;
+    std::vector<ChanState> _chans;
 
     void sendRegistration();
     void handleLine(const String& line);
+
+    // Membership bookkeeping.
+    ChanState* findChan(const String& name);
+    ChanState& ensureChan(const String& name);
+    void       dropChan(const String& name);
+    void       addMember(const String& chan, const String& nick);
+    void       removeMember(const String& chan, const String& nick);
+    void       removeMemberEverywhere(const String& nick);
+    void       renameMemberEverywhere(const String& oldNick, const String& newNick);
 };

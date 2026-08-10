@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <lvgl.h>  // lv_timer_handler() while WiFi connects
+#include <vector>
 
 #include "config.h"
 #include "settings.h"
@@ -19,6 +20,7 @@ String currentNick   = DEFAULT_NICK;
 String currentTarget = "";  // channel or nick that plain text is sent to
 String currentServerHost = "";   // host of the active connection (for stats)
 String pendingJoins = "";        // space-separated channels to join once registered
+int    appliedTheme = 0;         // theme active this boot; a change triggers restart
 
 void syncTime();  // defined below; called from connectWifi()
 
@@ -39,7 +41,7 @@ String afterFirstToken(const String& s) {
 
 void updateFooter() {
     ui::setFooter(currentTarget.length() ? currentTarget.c_str() : "(no channel)",
-                  "Enter:type  c:server");
+                  "c:server  u:users  (tap tab)");
 }
 
 void connectWifi() {
@@ -109,12 +111,11 @@ void afterRegister() {
         remaining = (sp < 0) ? "" : remaining.substring(sp + 1);
         remaining.trim();
         if (chan.length()) {
+            ui::openBuffer(chan.c_str());  // last opened becomes active
             irc.join(chan.c_str());
-            currentTarget = chan;  // last one becomes the active target
-            settings::setChannel(chan);
         }
     }
-    updateFooter();
+    // currentTarget + persistence reconcile from the active tab in loop().
 }
 
 // --- command handlers ---
@@ -129,19 +130,19 @@ void cmdConnect(const String& args) {
     String portStr = afterFirstToken(args);
     uint16_t port = portStr.length() ? (uint16_t)portStr.toInt() : IRC_DEFAULT_PORT;
 
-    ui::addLine((String("Connecting to ") + host + ":" + port + " ...").c_str(),
-                LINE_SYSTEM);
+    ui::addStatus((String("Connecting to ") + host + ":" + port + " ...").c_str(),
+                  LINE_SYSTEM);
     ui::setHeaderLeft("connecting");
     irc.setNick(currentNick.c_str());
 
     if (irc.connect(host.c_str(), port)) {
-        ui::addLine("Socket connected; registering...", LINE_SYSTEM);
+        ui::addStatus("Socket connected; registering...", LINE_SYSTEM);
         ui::setHeaderLeft(host.c_str());
         ui::setFooterServer(host.c_str());
         currentServerHost = host;
         settings::setServer(host, port);  // remember for next boot
     } else {
-        ui::addLine((String("Could not connect to ") + host).c_str(), LINE_ERROR);
+        ui::addStatus((String("Could not connect to ") + host).c_str(), LINE_ERROR);
         ui::setHeaderLeft("offline");
         ui::setFooterServer("Not Connected");
     }
@@ -165,24 +166,20 @@ void cmdJoin(const String& args) {
         return;
     }
     String chan = firstToken(args);
+    ui::openBuffer(chan.c_str());  // opens+activates the channel's tab
     irc.join(chan.c_str());
-    currentTarget = chan;
-    settings::setChannel(chan);
-    updateFooter();
+    // currentTarget + persistence are reconciled from the active tab in loop().
 }
 
 void cmdPart(const String& args) {
-    String chan = args.length() ? firstToken(args) : currentTarget;
+    String chan = args.length() ? firstToken(args) : ui::activeChannel();
     if (chan.length() == 0) {
         ui::addLine("No channel to part.", LINE_ERROR);
         return;
     }
     irc.part(chan.c_str());
-    if (chan == currentTarget) {
-        currentTarget = "";
-        settings::setChannel("");
-        updateFooter();
-    }
+    ui::closeBuffer(chan.c_str());
+    if (chan == settings::channel()) settings::setChannel("");  // don't rejoin on reboot
 }
 
 void cmdMsg(const String& args) {
@@ -198,12 +195,14 @@ void cmdMsg(const String& args) {
 }
 
 void cmdMe(const String& args) {
-    if (currentTarget.length() == 0 || args.length() == 0) {
+    String target = ui::activeChannel();
+    if (target.length() == 0 || args.length() == 0) {
         ui::addLine("Usage: /me <action> (join a channel first)", LINE_ERROR);
         return;
     }
-    irc.action(currentTarget.c_str(), args.c_str());
-    ui::addLine((String("* ") + currentNick + " " + args).c_str(), LINE_SELF);
+    irc.action(target.c_str(), args.c_str());
+    ui::addLineTo(target.c_str(), (String("* ") + currentNick + " " + args).c_str(),
+                  LINE_SELF);
 }
 
 void cmdNetworks() {
@@ -262,17 +261,19 @@ void submit(String input) {
         return;
     }
 
-    // Plain text -> message to the current target.
+    // Plain text -> message to the active channel.
     if (!irc.connected()) {
         ui::addLine("Not connected. Try /connect <host>", LINE_ERROR);
         return;
     }
-    if (currentTarget.length() == 0) {
+    String target = ui::activeChannel();
+    if (target.length() == 0) {
         ui::addLine("No channel. Try /join <#channel>", LINE_ERROR);
         return;
     }
-    irc.privmsg(currentTarget.c_str(), input.c_str());
-    ui::addLine((String("<") + currentNick + "> " + input).c_str(), LINE_SELF);
+    irc.privmsg(target.c_str(), input.c_str());
+    ui::addLineTo(target.c_str(), (String("<") + currentNick + "> " + input).c_str(),
+                  LINE_SELF);
 }
 
 // --- server picker ('c' shortcut) + web connect ---
@@ -283,11 +284,10 @@ void connectToSavedServer(int index) {
     String name, host, nick, channels;
     uint16_t port;
     if (!settings::serverAt(index, name, host, port, nick, channels)) return;
-    if (nick.length()) {
-        currentNick = nick;
-        settings::setNick(nick);
-        ui::setHeaderRight(currentNick.c_str());
-    }
+    // Per-server nick if set, otherwise the global default. Not persisted as the
+    // global nick — it only applies to this connection.
+    currentNick = nick.length() ? nick : settings::nick();
+    ui::setHeaderRight(currentNick.c_str());
     cmdConnect(host + " " + port);
     // Auto-join this server's configured channels once registered.
     if (irc.connected()) pendingJoins = channels;
@@ -296,6 +296,31 @@ void connectToSavedServer(int index) {
 void onServerChosen(int index) {
     if (index < 0) return;  // cancelled
     connectToSavedServer(index);
+}
+
+// --- user list ('u' shortcut) ---
+
+void onUserChosen(int) { /* display only */ }
+
+void openUserList() {
+    String chan = ui::activeChannel();
+    if (chan.length() == 0) {
+        ui::addLine("Not in a channel (switch to a channel tab first).", LINE_ERROR);
+        return;
+    }
+    const std::vector<String>* mem = irc.members(chan);
+    if (!mem || mem->empty()) {
+        ui::addLine((String("No user list yet for ") + chan).c_str(), LINE_SYSTEM);
+        return;
+    }
+    // Copy into buffers that outlive openMenu (labels are copied into widgets).
+    static std::vector<String>      labels;
+    static std::vector<const char*> items;
+    labels = *mem;
+    items.clear();
+    for (auto& s : labels) items.push_back(s.c_str());
+    ui::openMenu((String("Users in ") + chan + "  (" + (int)labels.size() + ")").c_str(),
+                 items.data(), (int)items.size(), onUserChosen);
 }
 
 void openServerPicker() {
@@ -327,6 +352,14 @@ void applyWebSettings() {
     configTzTime(settings::timezone().c_str(), NTP_SERVER1, NTP_SERVER2);
     ui::setChatFontLevel(settings::fontSize());
     // Color on/off is read live by the IRC client, so nothing to apply here.
+
+    // The theme is only applied at boot, so a change restarts the device.
+    if (settings::theme() != appliedTheme) {
+        ui::addStatus("Theme changed — restarting...", LINE_SYSTEM);
+        lv_timer_handler();  // flush the message to the screen
+        delay(600);
+        ESP.restart();
+    }
 }
 
 // Publish a status snapshot for the web UI (see webconfig.h for the threading
@@ -343,12 +376,46 @@ void publishStatus() {
     webconfig::setStatus(s);
 }
 
+// Connect on boot: the "connect at startup" server if one is flagged, else
+// resume the last session.
+void bootConnect() {
+    if (WiFi.status() != WL_CONNECTED) return;
+    int as = settings::autostartServerIndex();
+    if (as >= 0) {
+        ui::addStatus("Connecting to startup server...", LINE_SYSTEM);
+        connectToSavedServer(as);
+        return;
+    }
+    String host = settings::serverHost();
+    if (host.length()) {
+        ui::addStatus((String("Resuming last server ") + host + "...").c_str(),
+                      LINE_SYSTEM);
+        cmdConnect(host + " " + settings::serverPort());
+        if (irc.connected()) pendingJoins = settings::channel();
+    }
+}
+
+// Answer to the first-boot "import config from SD?" prompt.
+void onFirstRunImport(int index) {
+    if (index == 0) {  // Yes
+        String data;
+        if (storage::readText(storage::CONFIG_PATH, data) && settings::importJson(data)) {
+            applyWebSettings();  // reflect imported nick/tz/font live
+            ui::addStatus("Imported config from SD.", LINE_SYSTEM);
+        } else {
+            ui::addStatus("Config import failed.", LINE_ERROR);
+        }
+    }
+    bootConnect();  // connect afterwards, using the (possibly imported) config
+}
+
 }  // namespace
 
 namespace app {
 
 void begin() {
-    settings::begin();
+    // settings::begin() and theme::apply() run in main() before ui::begin().
+    appliedTheme = settings::theme();     // baseline; a later change restarts
     currentNick = settings::nick();       // restore saved nick (or default)
     irc.onRegistered(afterRegister);      // auto-join channels on reconnect
     ui::setChatFontLevel(settings::fontSize());
@@ -370,13 +437,14 @@ void begin() {
                     LINE_SYSTEM);
     }
 
-    // Resume the last session: reconnect to the saved server (afterRegister
-    // then rejoins the saved channel once the server accepts us).
-    String host = settings::serverHost();
-    if (host.length() && WiFi.status() == WL_CONNECTED) {
-        ui::addLine((String("Resuming last server ") + host + "...").c_str(), LINE_SYSTEM);
-        cmdConnect(host + " " + settings::serverPort());
-        if (irc.connected()) pendingJoins = settings::channel();  // rejoin where we were
+    // On a fresh install (initial or erase), if a config already exists on the SD
+    // card, offer to import it. The connect step then runs from the dialog's
+    // callback; otherwise connect right away.
+    if (settings::firstRun() && storage::exists(storage::CONFIG_PATH)) {
+        static const char* const yesno[] = {"Yes, import", "No"};
+        ui::openMenu("Config found on SD card — import it?", yesno, 2, onFirstRunImport);
+    } else {
+        bootConnect();
     }
 }
 
@@ -388,7 +456,7 @@ void loop() {
     static bool wasConnected = false;
     bool nowConnected = irc.connected();
     if (wasConnected && !nowConnected) {
-        ui::addLine("Connection lost.", LINE_ERROR);
+        ui::addStatus("Connection lost.", LINE_ERROR);
         markDisconnected();
     }
     wasConnected = nowConnected;
@@ -402,7 +470,7 @@ void loop() {
             break;
         case webconfig::ACT_DISCONNECT:
             irc.disconnect();
-            ui::addLine("Disconnected (web).", LINE_SYSTEM);
+            ui::addStatus("Disconnected (web).", LINE_SYSTEM);
             markDisconnected();
             break;
         case webconfig::ACT_APPLY_SETTINGS:
@@ -413,10 +481,10 @@ void loop() {
             // can't collide with LVGL's display flushes on the shared SPI bus.
             bool ok = storage::available() &&
                       storage::writeText(storage::CONFIG_PATH, settings::exportJson());
-            webconfig::setResult(ok ? "Exported to SD (/begonia-config.json)"
+            webconfig::setResult(ok ? "Exported to SD (/begonia/begonia-conf.json)"
                                     : "Export failed — no SD card?");
-            ui::addLine(ok ? "Config exported to SD." : "Config export failed.",
-                        ok ? LINE_SYSTEM : LINE_ERROR);
+            ui::addStatus(ok ? "Config exported to SD." : "Config export failed.",
+                          ok ? LINE_SYSTEM : LINE_ERROR);
             break;
         }
         case webconfig::ACT_IMPORT: {
@@ -425,15 +493,24 @@ void loop() {
                       storage::readText(storage::CONFIG_PATH, data) &&
                       settings::importJson(data);
             if (ok) applyWebSettings();  // reflect imported nick/tz/font live
-            webconfig::setResult(ok ? "Imported from SD (/begonia-config.json)"
+            webconfig::setResult(ok ? "Imported from SD (/begonia/begonia-conf.json)"
                                     : "Import failed — no file or SD card?");
-            ui::addLine(ok ? "Config imported from SD." : "Config import failed.",
-                        ok ? LINE_SYSTEM : LINE_ERROR);
+            ui::addStatus(ok ? "Config imported from SD." : "Config import failed.",
+                          ok ? LINE_SYSTEM : LINE_ERROR);
             break;
         }
         case webconfig::ACT_NONE:
         default:
             break;
+    }
+
+    // Follow the active tab (it may change via touch or the number keys):
+    // keep currentTarget, the footer, and the saved channel in sync.
+    String act = ui::activeChannel();
+    if (act != currentTarget) {
+        currentTarget = act;
+        updateFooter();
+        if (act.length()) settings::setChannel(act);
     }
 
     // Refresh the web-facing status snapshot a couple of times a second.
@@ -487,11 +564,13 @@ void onKey(char c) {
         return;
     }
 
-    // Idle main screen: single-key shortcuts.
+    // Idle main screen: single-key shortcuts. Channel tabs are switched by
+    // tapping them on the touchscreen (the T-Deck has no tab key).
     switch (c) {
         case '\r':
         case '\n': ui::openPrompt();    break;
         case 'c':  openServerPicker();  break;
+        case 'u':  openUserList();      break;  // users in the active channel
         case 'j':  ui::chatScroll(+40); break;  // scroll toward earlier messages
         case 'k':  ui::chatScroll(-40); break;  // scroll toward later messages
     }
